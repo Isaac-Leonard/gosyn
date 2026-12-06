@@ -580,7 +580,8 @@ pub struct ExprSwitchStmt {
 pub struct TypeSwitchStmt {
     pub pos: usize,
     pub init: Option<Box<Statement>>,
-    pub tag: Option<Box<Statement>>,
+    pub decl: Option<Ident>,
+    pub tag: Expression,
     pub block: CaseBlock<TypeCaseClause>,
 }
 

@@ -2110,57 +2110,54 @@ impl Parser {
 
     fn parse_switch_stmt(&mut self) -> Result<ast::Statement> {
         let pos = self.expect(Keyword::Switch)?;
-        let (mut init, mut tag) = (None, None);
-
         let prev_level = self.expr_level;
         self.expr_level = -1;
+        let init = self
+            .try_parse(|p| {
+                let init = p.parse_simple_stmt()?;
+                p.expect(Operator::SemiColon)?;
+                Ok(Box::new(init))
+            })
+            .ok();
+        if init.is_none() {
+            // An empty init statement is allowed for some reason.
+            self.skipped(Operator::SemiColon)?;
+        }
 
-        if self.current_not(Operator::BraceLeft) {
-            if self.current_not(Operator::SemiColon) {
-                tag = Some(self.parse_simple_stmt()?);
-            }
-
-            if self.skipped(Operator::SemiColon)? {
-                init = tag.take();
-            }
-
-            if self.current_not(Operator::BraceLeft) {
-                tag = Some(self.parse_simple_stmt()?);
-            }
-        };
-
+        let type_switch = self.try_parse(|p| {
+            let decl = p
+                .try_parse(|p| {
+                    let tag = p.identifier()?;
+                    p.expect(Operator::Define)?;
+                    Ok(tag)
+                })
+                .ok();
+            let tag = p.operand()?;
+            p.expect(Operator::Dot)?;
+            p.expect(Operator::ParenLeft)?;
+            p.expect(Keyword::Type)?;
+            p.expect(Operator::ParenRight)?;
+            p.expr_level = prev_level;
+            let block = p.parse_type_case_block()?;
+            Ok(ast::TypeSwitchStmt {
+                pos,
+                init: init.clone(),
+                decl,
+                tag,
+                block,
+            })
+        });
+        if let Ok(type_switch) = type_switch {
+            return Ok(ast::Statement::Switch(ast::SwitchStmt::Type(type_switch)));
+        }
+        let tag = self.try_parse(|p| p.primary_expression(None)).ok();
         self.expr_level = prev_level;
-        let init = init.map(Box::new);
-        let type_switch = self.is_type_switch(&tag)?;
 
-        Ok(if type_switch {
-            let block = self.parse_type_case_block()?;
-            let tag = tag.map(Box::new);
-            ast::Statement::Switch(ast::SwitchStmt::Type(ast::TypeSwitchStmt {
-                pos,
-                init,
-                tag,
-                block,
-            }))
-        } else {
-            let block = self.parse_expr_case_block()?;
-            let tag = match tag {
-                None => None,
-                Some(ast::Statement::Expr(s)) => Some(s.expr),
-                other => {
-                    return Err(
-                        self.else_error(format!("switch tag must be an expression, got {other:?}"))
-                    )
-                }
-            };
+        let block = self.parse_expr_case_block()?;
 
-            ast::Statement::Switch(ast::SwitchStmt::Expr(ast::ExprSwitchStmt {
-                pos,
-                init,
-                tag,
-                block,
-            }))
-        })
+        Ok(ast::Statement::Switch(ast::SwitchStmt::Expr(
+            ast::ExprSwitchStmt { pos, init, tag, block },
+        )))
     }
 
     fn parse_expr_case_block(&mut self) -> Result<ast::CaseBlock<ast::ExprCaseClause>> {
@@ -2203,26 +2200,6 @@ impl Parser {
 
         let pos = (pos, self.expect(Operator::BraceRight)?);
         Ok(ast::CaseBlock { pos, body })
-    }
-
-    fn is_type_switch(&mut self, tag: &Option<ast::Statement>) -> Result<bool> {
-        Ok(match tag {
-            Some(ast::Statement::Expr(ast::ExprStmt {
-                expr: ast::Expression::TypeAssert(ast::TypeAssertion { right, .. }),
-            })) => right.is_none(),
-            Some(ast::Statement::ShortVarDecl(decl)) => {
-                decl.name.len() == 1
-                    && decl.values.len() == 1
-                    && matches!(
-                        decl.values.first(),
-                        Some(ast::Expression::TypeAssert(ast::TypeAssertion {
-                            right: None,
-                            ..
-                        }))
-                    )
-            }
-            _ => false,
-        })
     }
 
     fn parse_select_stmt(&mut self) -> Result<ast::SelectStmt> {
@@ -4023,17 +4000,17 @@ mod test {
             finish(&mut parser)?;
             match statement {
                 ast::Statement::Switch(SwitchStmt::Type(swt)) => Ok(swt),
-                _ => Err(anyhow::anyhow!("not a TYPE_SWITCH statement")),
+                _ => Err(anyhow::anyhow!("not a TYPE_SWITCH statement: {s}")),
             }
         };
 
         let swt = type_switch("switch x;x.(type) {}")?;
         assert!(swt.init.is_some());
-        assert!(swt.tag.is_some());
+        assert!(swt.decl.is_none());
 
         let swt = type_switch("switch prev := r.descsByName[name]; prev.(type) {}")?;
         assert!(swt.init.is_some());
-        assert!(swt.tag.is_some());
+        assert!(swt.decl.is_none());
 
         let swt = type_switch(
             "
@@ -4043,7 +4020,7 @@ mod test {
             }",
         )?;
         assert!(swt.init.is_some());
-        assert!(swt.tag.is_some());
+        assert!(swt.decl.is_none());
 
         let swt = type_switch(
             "
@@ -4063,7 +4040,7 @@ mod test {
             }",
         )?;
         assert!(swt.init.is_none());
-        assert!(swt.tag.is_some());
+        assert!(swt.decl.is_none());
 
         let swt = type_switch(
             "
@@ -4079,7 +4056,7 @@ mod test {
             ",
         )?;
         assert!(swt.init.is_none());
-        assert!(swt.tag.is_some());
+        //        assert!(swt.tag.is_some());
 
         for source in [
             "switch x := v.(int) {}",
