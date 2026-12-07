@@ -275,7 +275,7 @@ pub struct LiteralValue {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct CompositeLit {
-    pub typ: Box<Expression>,
+    pub typ: Type,
     pub val: LiteralValue,
 }
 

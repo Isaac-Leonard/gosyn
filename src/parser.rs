@@ -1050,6 +1050,17 @@ impl Parser {
     ///     Arguments      = "(" [ ( ExpressionList | Type [ "," ExpressionList ] ) [ "..." ] [ "," ] ] ")" .
     /// ```
     fn primary_expression(&mut self, p: Option<ast::Expression>) -> Result<ast::Expression> {
+        if let Ok(exp) = self.try_parse(|parser| parser.primary_expression_inner(p.clone())) {
+            return Ok(exp);
+        }
+        let typ = self.type_()?;
+        let val = self.parse_lit_value()?;
+        let lit = ast::CompositeLit { typ, val };
+        let x = ast::Expression::CompositeLit(lit);
+        self.primary_expression(Some(x))
+    }
+
+    fn primary_expression_inner(&mut self, p: Option<ast::Expression>) -> Result<ast::Expression> {
         let mut x = match p {
             Some(expr) => expr,
             None => self.operand()?,
@@ -1154,12 +1165,10 @@ impl Parser {
                 Some((_, Token::Operator(Operator::BraceLeft))) => {
                     if !self.check_brace(&x) {
                         break;
-                    }
-
-                    let typ = Box::new(x);
-                    let val = self.parse_lit_value()?;
-                    let lit = ast::CompositeLit { typ, val };
-                    x = ast::Expression::CompositeLit(lit);
+                    };
+                    // This error is just raised so we can start from the start to parse composite types properly.
+                    // The something gone wrong message is for is the error is ever raised to the user, as this should not happen.
+                    return Err(self.else_error("Something has gone wrong"));
                 }
 
                 _ => break,
@@ -3168,7 +3177,7 @@ mod test {
 
         match parse_expression_complete("map[string]int{\"one\": 1}")? {
             Expression::CompositeLit(literal) => {
-                assert!(matches!(*literal.typ, Expression::Type(Type::Map(_))));
+                assert!(matches!(literal.typ, Type::Map(_)));
                 assert_eq!(literal.val.values.len(), 1);
             }
             other => return Err(anyhow::anyhow!("expected composite literal, got {other:?}")),
@@ -3176,7 +3185,7 @@ mod test {
 
         match parse_expression_complete("Point{x: 1, y:-3}")? {
             Expression::CompositeLit(literal) => {
-                assert_ident(&literal.typ, "Point");
+                assert_ident_type(&literal.typ, "Point");
                 assert_eq!(literal.val.values.len(), 2);
             }
             other => return Err(anyhow::anyhow!("expected composite literal, got {other:?}")),
