@@ -1667,6 +1667,9 @@ impl Parser {
 
     fn parse_type_args(&mut self, identifiers: &mut Vec<ast::Ident>) -> Result<ast::Type> {
         let (arguments, pos) = self.type_arguments()?;
+        if let Some((_, Token::Literal(LitKind::Ident, _))) = self.current {
+            return Err(self.else_error("Found ident after type parameters"));
+        }
         let Some(name) = identifiers.pop() else {
             return Err(self.else_error_at(
                 pos.0,
@@ -2797,6 +2800,7 @@ mod test {
             "func (s *SL[K, V]) It() M[K, V] { return &S[K, V]{a.b.c[0], nil} }",
             (Some(()), 0, 0, 1),
         )?;
+        func("func (sk *NoisePrivateKey) sharedSecret(pk NoisePublicKey) (ss [NoisePublicKeySize]byte, err error) {}", (Some(()), 0,1,2))?;
 
         assert!(func("func(...int", (None, 0, 0, 0)).is_err());
         assert!(func("func() (...int)", (None, 0, 0, 0)).is_err());
