@@ -2159,7 +2159,7 @@ impl Parser {
         if let Ok(type_switch) = type_switch {
             return Ok(ast::Statement::Switch(ast::SwitchStmt::Type(type_switch)));
         }
-        let tag = self.try_parse(|p| p.primary_expression(None)).ok();
+        let tag = self.try_parse(|p| p.expression()).ok();
         self.expr_level = prev_level;
 
         let block = self.parse_expr_case_block()?;
@@ -3986,6 +3986,19 @@ mod test {
             panic!("Got Type switch where expected ExprSwitch")
         };
         assert!(swt.init.is_some());
+        assert!(swt.tag.is_some());
+
+        let swt = switch(
+            "
+            switch buf[4] >> 4 {
+            case 4:
+            }",
+        )
+        .unwrap();
+        let SwitchStmt::Expr(swt) = swt else {
+            panic!("Got Type switch where expected ExprSwitch")
+        };
+        assert!(swt.init.is_none());
         assert!(swt.tag.is_some());
 
         assert!(switch(
