@@ -114,6 +114,8 @@ pub enum Operator {
     Dot,
     #[strum(serialize = ";")]
     SemiColon,
+    #[strum(serialize = ".(")]
+    TypeAssert,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, EnumString, IntoStaticStr)]

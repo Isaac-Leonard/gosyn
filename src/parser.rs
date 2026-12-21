@@ -1078,21 +1078,23 @@ impl Parser {
                             sel: self.identifier()?,
                         })
                     }
-                    Some((_, Token::Operator(Operator::ParenLeft))) => {
-                        self.next()?;
-                        let right = match self.skipped(Keyword::Type)? {
-                            false => Some(Box::new(self.type_()?)),
-                            true => None,
-                        };
-
-                        let left = Box::new(x);
-                        let pos = (pos, self.expect(Operator::ParenRight)?);
-                        let ast = ast::TypeAssertion { pos, right, left };
-                        x = ast::Expression::TypeAssert(ast);
-                    }
                     _ => return Err(self.else_error("expect name or '('")),
                 },
 
+                Some((_, Token::Operator(Operator::TypeAssert))) => {
+                    let p = self.clone();
+                    self.next()?;
+                    if self.current_is(Keyword::Type) {
+                        *self = p;
+                        break;
+                    }
+                    let right = self.type_()?;
+
+                    let left = Box::new(x);
+                    let pos = (pos, self.expect(Operator::ParenRight)?);
+                    let ast = ast::TypeAssertion { pos, right, left };
+                    x = ast::Expression::TypeAssert(ast);
+                }
                 Some((_, Token::Operator(Operator::BarackLeft))) => {
                     let (op, mut index) = self.parse_slice_index_or_type_inst()?;
                     let pos = (pos, self.expect(Operator::BarackRight)?);
@@ -2144,9 +2146,8 @@ impl Parser {
                     Ok(tag)
                 })
                 .ok();
-            let tag = p.operand()?;
-            p.expect(Operator::Dot)?;
-            p.expect(Operator::ParenLeft)?;
+            let tag = p.primary_expression(None)?;
+            p.expect(Operator::TypeAssert)?;
             p.expect(Keyword::Type)?;
             p.expect(Operator::ParenRight)?;
             p.expr_level = prev_level;
@@ -3017,7 +3018,6 @@ mod test {
         expr("call(1/* comment */)")?;
 
         expr("x.(int)")?;
-        expr("x.(type)")?;
         expr("struct{}")?;
 
         expr("<-chan chan int")?;
@@ -3768,7 +3768,7 @@ mod test {
             }
         };
 
-        decl("t := x.(type)", (1, 1))?;
+        decl("t := x.(int)", (1, 1))?;
         decl("t, ok := x.(int)", (2, 1))?;
         decl("f2 := func() { go f1() }", (1, 1))?;
         decl("one, two, three := 1, 2, 3", (3, 3))?;
@@ -4083,6 +4083,9 @@ mod test {
         )?;
         assert!(swt.init.is_none());
         //        assert!(swt.tag.is_some());
+
+        let swt = type_switch("switch stmt := f.Syntax.Stmt[i].(type) {}")?;
+        assert!(swt.init.is_none());
 
         for source in [
             "switch x := v.(int) {}",

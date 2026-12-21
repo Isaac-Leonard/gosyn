@@ -292,7 +292,7 @@ pub struct Selector {
 pub struct TypeAssertion {
     pub pos: (usize, usize),
     pub left: Box<Expression>,
-    pub right: Option<Box<Type>>, // None for x.(type)
+    pub right: Type,
 }
 
 #[derive(Debug, Clone)]
