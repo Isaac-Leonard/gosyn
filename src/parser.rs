@@ -1884,41 +1884,25 @@ impl Parser {
                 | Operator::XorAssign
                 | Operator::ShlAssign
                 | Operator::ShrAssign
-                | Operator::AndNotAssign),
+                | Operator::AndNotAssign
+                | Operator::Define),
             ) => {
                 self.next()?;
-                let is_range = self.current_is(Keyword::Range);
-                let is_assign = op == Operator::Assign;
-                let right = match is_range && is_assign {
-                    true => vec![ast::Expression::Range(self.parse_range_expr()?)],
-                    false => self.expression_list()?,
-                };
+                let right = self.expression_list()?;
 
                 if left.len() < right.len() {
                     return Err(self
                         .else_error_at(pos, "left side can not less than right side for assign"));
                 }
 
-                let assign = ast::AssignStmt { op, pos, left, right };
-                return Ok(ast::Statement::Assign(assign));
-            }
-            Token::Operator(Operator::Define) => {
-                self.next()?;
-                let is_range = self.current_is(Keyword::Range);
-                let values = match is_range {
-                    true => vec![ast::Expression::Range(self.parse_range_expr()?)],
-                    false => self.expression_list()?,
-                };
-
-                let name = self.check_assign_stmt(left)?;
-
-                if name.len() < values.len() {
-                    return Err(self
-                        .else_error_at(pos, "left side can not less than right side for assign"));
+                if matches!(op, Operator::Define) {
+                    let name = self.check_assign_stmt(left)?;
+                    let decl = ast::ShortVarDecl { pos, name, values: right };
+                    return Ok(ast::Statement::ShortVarDecl(decl));
+                } else {
+                    let assign = ast::AssignStmt { op, pos, left, right };
+                    return Ok(ast::Statement::Assign(assign));
                 }
-
-                let decl = ast::ShortVarDecl { pos, name, values };
-                return Ok(ast::Statement::ShortVarDecl(decl));
             }
             _ => {
                 let expr = self.check_single_expr(left)?;
@@ -1941,6 +1925,104 @@ impl Parser {
                         ast::Statement::IncDec(ast::IncDecStmt { pos, expr, op })
                     }
                     _ => ast::Statement::Expr(ast::ExprStmt { expr }),
+                }
+            }
+        })
+    }
+
+    fn parse_for_header(&mut self) -> Result<SimpleStatement> {
+        let left = self.expression_list()?;
+        let (pos, tok) = match &self.current {
+            Some((pos, tok)) => (*pos, tok),
+            _ => return Err(self.else_error("unexpected EOF")),
+        };
+
+        Ok(match *tok {
+            Token::Operator(
+                op @ (Operator::Assign
+                | Operator::AddAssign
+                | Operator::SubAssign
+                | Operator::MulAssign
+                | Operator::QuoAssign
+                | Operator::RemAssign
+                | Operator::AndAssign
+                | Operator::OrAssign
+                | Operator::XorAssign
+                | Operator::ShlAssign
+                | Operator::ShrAssign
+                | Operator::AndNotAssign),
+            ) => {
+                self.next()?;
+                let is_range = self.current_is(Keyword::Range);
+                let is_assign = op == Operator::Assign;
+                if is_range && is_assign {
+                    let range = self.parse_range_expr()?;
+                    let assign = RangeAssignStmt { left, range, pos, op };
+                    return Ok(SimpleStatement::Range(assign));
+                }
+                let right = self.expression_list()?;
+
+                if left.len() < right.len() {
+                    return Err(self
+                        .else_error_at(pos, "left side can not less than right side for assign"));
+                }
+
+                let assign = ast::AssignStmt { op, pos, left, right };
+                return Ok(SimpleStatement::Other(ast::Statement::Assign(assign)));
+            }
+            Token::Operator(op @ Operator::Define) => {
+                self.next()?;
+                let is_range = self.current_is(Keyword::Range);
+                if is_range {
+                    let range = self.parse_range_expr()?;
+                    let assign = RangeAssignStmt { left, range, op, pos };
+                    return Ok(SimpleStatement::Range(assign));
+                }
+                let values = self.expression_list()?;
+
+                let name = self.check_assign_stmt(left)?;
+
+                if name.len() < values.len() {
+                    return Err(self
+                        .else_error_at(pos, "left side can not less than right side for assign"));
+                }
+
+                let decl = ast::ShortVarDecl { pos, name, values };
+                return Ok(SimpleStatement::Other(ast::Statement::ShortVarDecl(decl)));
+            }
+            _ => {
+                let expr = self.check_single_expr(left)?;
+                match self.current {
+                    Some((_, Token::Operator(Operator::Colon))) => match expr {
+                        ast::Expression::Ident(name) => {
+                            self.next()?;
+                            let stmt = Box::new(self.parse_stmt()?);
+                            SimpleStatement::Other(ast::Statement::Label(ast::LabeledStmt {
+                                pos,
+                                name,
+                                stmt,
+                            }))
+                        }
+                        _ => return Err(self.else_error_at(pos, "illegal label declaration")),
+                    },
+                    Some((_, Token::Operator(Operator::Arrow))) => {
+                        self.next()?;
+                        let value = self.expression()?;
+                        SimpleStatement::Other(ast::Statement::Send(ast::SendStmt {
+                            pos,
+                            chan: expr,
+                            value,
+                        }))
+                    }
+                    Some((_, Token::Operator(op @ (Operator::Inc | Operator::Dec)))) => {
+                        self.next()?;
+                        SimpleStatement::Other(ast::Statement::IncDec(ast::IncDecStmt {
+                            pos,
+                            expr,
+                            op,
+                        }))
+                    }
+                    _ => SimpleStatement::Other(ast::Statement::Expr(ast::ExprStmt { expr })),
                 }
             }
         })
@@ -2329,8 +2411,8 @@ impl Parser {
 
         let mut cond = None;
         if self.current_not(Operator::SemiColon) {
-            cond = match self.parse_simple_stmt()? {
-                ast::Statement::Assign(mut assign) if assign.is_range() => {
+            cond = match self.parse_for_header()? {
+                SimpleStatement::Range(assign) => {
                     if assign.left.len() > 2 {
                         return Err(self.else_error_at(assign.pos, "expect at most 2 expression"));
                     }
@@ -2340,10 +2422,7 @@ impl Parser {
                     let value = left.next();
                     let op = Some((assign.pos, assign.op));
 
-                    let (pos1, expr) = match assign.right.pop() {
-                        Some(ast::Expression::Range(ast::RangeExpr { pos, right })) => (pos, right),
-                        _ => unreachable!(),
-                    };
+                    let ast::RangeExpr { pos: pos1, right: expr } = assign.range;
 
                     let expr = *expr;
                     let pos = (pos, pos1);
@@ -2358,36 +2437,7 @@ impl Parser {
                         body,
                     }));
                 }
-                // This is basically the exact same code as the previous branch, just modified to handle declared variables
-                ast::Statement::ShortVarDecl(mut decl) if decl.is_range() => {
-                    if decl.name.len() > 2 {
-                        return Err(self.else_error_at(decl.pos, "expect at most 2 expression"));
-                    }
-
-                    let mut left = decl.name.into_iter().map(ast::Expression::Ident);
-                    let key = left.next();
-                    let value = left.next();
-                    let op = Some((decl.pos, Operator::Define));
-
-                    let (pos1, expr) = match decl.values.pop() {
-                        Some(ast::Expression::Range(ast::RangeExpr { pos, right })) => (pos, right),
-                        _ => unreachable!(),
-                    };
-
-                    let expr = *expr;
-                    let pos = (pos, pos1);
-                    self.expr_level = prev_level;
-                    let body = self.parse_block_stmt()?;
-                    return Ok(ast::Statement::Range(ast::RangeStmt {
-                        pos,
-                        key,
-                        value,
-                        op,
-                        expr,
-                        body,
-                    }));
-                }
-                stmt => Some(Box::new(stmt)),
+                SimpleStatement::Other(stmt) => Some(Box::new(stmt)),
             };
         };
 
@@ -2418,6 +2468,19 @@ impl Parser {
             body,
         }))
     }
+}
+
+enum SimpleStatement {
+    Range(RangeAssignStmt),
+    Other(ast::Statement),
+}
+
+struct RangeAssignStmt {
+    // position of assign operator
+    pub pos: usize,
+    pub op: Operator,
+    pub left: Vec<ast::Expression>,
+    pub range: ast::RangeExpr,
 }
 
 /// https://github.com/golang/go/blob/master/src/cmd/compile/internal/syntax/parser.go#L665

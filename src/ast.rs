@@ -377,7 +377,6 @@ pub enum Expression {
     Ellipsis(Ellipsis),
     Selector(Selector),
     BasicLit(BasicLit),
-    Range(RangeExpr),
     Star(StarExpression),
     Paren(ParenExpression),
     TypeAssert(TypeAssertion),
@@ -709,18 +708,6 @@ impl From<BasicLit> for StringLit {
     }
 }
 
-impl AssignStmt {
-    pub fn is_range(&self) -> bool {
-        matches!(self.right.first(), Some(Expression::Range(_)))
-    }
-}
-
-impl ShortVarDecl {
-    pub fn is_range(&self) -> bool {
-        matches!(self.values.first(), Some(Expression::Range(_)))
-    }
-}
-
 impl Parameters {
     pub fn pos(&self) -> usize {
         if let Some((pos, _)) = self.pos {
@@ -750,7 +737,6 @@ impl Expression {
             Expression::Ellipsis(x) => x.pos,
             Expression::Selector(x) => x.x.pos(),
             Expression::BasicLit(x) => x.pos,
-            Expression::Range(x) => x.pos,
             Expression::Star(x) => x.pos,
             Expression::Paren(x) => x.pos.0,
             Expression::TypeAssert(x) => x.left.pos(),
@@ -836,7 +822,6 @@ impl Debug for Expression {
             Self::Ellipsis(arg0) => f.debug_tuple("Ellipsis").field(arg0).finish(),
             Self::Selector(arg0) => f.debug_tuple("Selector").field(arg0).finish(),
             Self::BasicLit(arg0) => f.debug_tuple("BasicLit").field(arg0).finish(),
-            Self::Range(arg0) => f.debug_tuple("Range").field(arg0).finish(),
             Self::Star(arg0) => f.debug_tuple("Star").field(arg0).finish(),
             Self::Paren(arg0) => f.debug_tuple("Paren").field(arg0).finish(),
             Self::TypeAssert(arg0) => f.debug_tuple("TypeAssert").field(arg0).finish(),
