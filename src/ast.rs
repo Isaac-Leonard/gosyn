@@ -381,7 +381,6 @@ pub enum Expression {
     Paren(ParenExpression),
     TypeAssert(TypeAssertion),
     CompositeLit(CompositeLit),
-    List(Vec<Expression>),
     Operation(Operation),
     Type(Type),
 }
@@ -742,7 +741,6 @@ impl Expression {
             Expression::TypeAssert(x) => x.left.pos(),
             Expression::CompositeLit(x) => x.typ.pos(),
             Expression::IndexList(x) => x.left.pos(),
-            Expression::List(_) => unimplemented!("list may empty"),
             Expression::Operation(x) => x.x.pos(),
             Expression::Type(typ) => typ.pos(),
         }
@@ -826,7 +824,6 @@ impl Debug for Expression {
             Self::Paren(arg0) => f.debug_tuple("Paren").field(arg0).finish(),
             Self::TypeAssert(arg0) => f.debug_tuple("TypeAssert").field(arg0).finish(),
             Self::CompositeLit(arg0) => f.debug_tuple("CompositeLit").field(arg0).finish(),
-            Self::List(arg0) => f.debug_tuple("List").field(arg0).finish(),
             Self::Operation(arg0) => f.debug_tuple("Operation").field(arg0).finish(),
             Self::Type(arg0) => f.debug_tuple("Type").field(arg0).finish(),
         }
