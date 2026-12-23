@@ -2208,8 +2208,6 @@ impl Parser {
         let pos = self.expect(Keyword::Switch)?;
         let prev_level = self.expr_level;
         self.expr_level = -1;
-        eprintln!("before init");
-        eprintln!("Current token: {:?}", self.current);
         let init_switch = self.try_parse(|p| {
             let init = Some(Box::new(p.parse_simple_stmt()?));
             p.expect(Operator::SemiColon)?;
@@ -2269,8 +2267,6 @@ impl Parser {
         // An empty init statement is allowed for some reason.
         self.skipped(Operator::SemiColon)?;
 
-        eprintln!("before type switch");
-        eprintln!("Current token: {:?}", self.current);
         let type_switch = self.try_parse(|p| {
             let decl = p
                 .try_parse(|p| {
@@ -2298,8 +2294,6 @@ impl Parser {
         if type_switch.is_ok() {
             return type_switch;
         }
-        eprintln!("before tagged switch");
-        eprintln!("Current token: {:?}", self.current);
         let tagged_switch = self.try_parse(|p| {
             let tag = Some(p.expression()?);
             p.expr_level = prev_level;
@@ -2317,10 +2311,7 @@ impl Parser {
         }
         let tag = None;
         self.expr_level = prev_level;
-        eprintln!("before last block");
-        eprintln!("Current token: {:?}", self.current);
         let block = self.parse_expr_case_block()?;
-        eprintln!("After last block");
         let init = None;
         Ok(ast::Statement::Switch(ast::SwitchStmt::Expr(
             ast::ExprSwitchStmt { pos, init, tag, block },
