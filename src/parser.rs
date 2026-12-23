@@ -412,7 +412,7 @@ impl Parser {
             .map_or(Ok(None), |x| x.map(Some))?;
 
         let name = self.identifier()?;
-        let typ_params = if recv.is_none() && self.current_is(Operator::BarackLeft) {
+        let typ_params = if self.current_is(Operator::BarackLeft) {
             self.parse_type_parameters()?
         } else {
             Default::default()
