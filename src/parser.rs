@@ -2208,18 +2208,69 @@ impl Parser {
         let pos = self.expect(Keyword::Switch)?;
         let prev_level = self.expr_level;
         self.expr_level = -1;
-        let init = self
-            .try_parse(|p| {
-                let init = p.parse_simple_stmt()?;
-                p.expect(Operator::SemiColon)?;
-                Ok(Box::new(init))
-            })
-            .ok();
-        if init.is_none() {
-            // An empty init statement is allowed for some reason.
-            self.skipped(Operator::SemiColon)?;
-        }
+        eprintln!("before init");
+        eprintln!("Current token: {:?}", self.current);
+        let init_switch = self.try_parse(|p| {
+            let init = Some(Box::new(p.parse_simple_stmt()?));
+            p.expect(Operator::SemiColon)?;
+            let type_switch = p.try_parse(|p| {
+                let decl = p
+                    .try_parse(|p| {
+                        let tag = p.identifier()?;
+                        p.expect(Operator::Define)?;
+                        Ok(tag)
+                    })
+                    .ok();
+                let tag = p.primary_expression(None)?;
+                p.expect(Operator::TypeAssert)?;
+                p.expect(Keyword::Type)?;
+                p.expect(Operator::ParenRight)?;
+                p.expr_level = prev_level;
+                let block = p.parse_type_case_block()?;
+                Ok(ast::Statement::Switch(ast::SwitchStmt::Type(
+                    ast::TypeSwitchStmt {
+                        pos,
+                        init: init.clone(),
+                        decl,
+                        tag,
+                        block,
+                    },
+                )))
+            });
+            if type_switch.is_ok() {
+                return type_switch;
+            }
+            let tagged_switch = p.try_parse(|p| {
+                let tag = Some(p.expression()?);
+                p.expr_level = prev_level;
+                let init = init.clone();
 
+                let block = p.parse_expr_case_block()?;
+
+                Ok(ast::Statement::Switch(ast::SwitchStmt::Expr(
+                    ast::ExprSwitchStmt { pos, init, tag, block },
+                )))
+            });
+
+            if tagged_switch.is_ok() {
+                return tagged_switch;
+            }
+            let tag = None;
+            p.expr_level = prev_level;
+            let block = p.parse_expr_case_block()?;
+
+            Ok(ast::Statement::Switch(ast::SwitchStmt::Expr(
+                ast::ExprSwitchStmt { pos, init, tag, block },
+            )))
+        });
+        if init_switch.is_ok() {
+            return init_switch;
+        }
+        // An empty init statement is allowed for some reason.
+        self.skipped(Operator::SemiColon)?;
+
+        eprintln!("before type switch");
+        eprintln!("Current token: {:?}", self.current);
         let type_switch = self.try_parse(|p| {
             let decl = p
                 .try_parse(|p| {
@@ -2234,22 +2285,43 @@ impl Parser {
             p.expect(Operator::ParenRight)?;
             p.expr_level = prev_level;
             let block = p.parse_type_case_block()?;
-            Ok(ast::TypeSwitchStmt {
-                pos,
-                init: init.clone(),
-                decl,
-                tag,
-                block,
-            })
+            Ok(ast::Statement::Switch(ast::SwitchStmt::Type(
+                ast::TypeSwitchStmt {
+                    pos,
+                    init: None,
+                    decl,
+                    tag,
+                    block,
+                },
+            )))
         });
-        if let Ok(type_switch) = type_switch {
-            return Ok(ast::Statement::Switch(ast::SwitchStmt::Type(type_switch)));
+        if type_switch.is_ok() {
+            return type_switch;
         }
-        let tag = self.try_parse(|p| p.expression()).ok();
+        eprintln!("before tagged switch");
+        eprintln!("Current token: {:?}", self.current);
+        let tagged_switch = self.try_parse(|p| {
+            let tag = Some(p.expression()?);
+            p.expr_level = prev_level;
+            let init = None;
+
+            let block = p.parse_expr_case_block()?;
+
+            Ok(ast::Statement::Switch(ast::SwitchStmt::Expr(
+                ast::ExprSwitchStmt { pos, init, tag, block },
+            )))
+        });
+
+        if tagged_switch.is_ok() {
+            return tagged_switch;
+        }
+        let tag = None;
         self.expr_level = prev_level;
-
+        eprintln!("before last block");
+        eprintln!("Current token: {:?}", self.current);
         let block = self.parse_expr_case_block()?;
-
+        eprintln!("After last block");
+        let init = None;
         Ok(ast::Statement::Switch(ast::SwitchStmt::Expr(
             ast::ExprSwitchStmt { pos, init, tag, block },
         )))
@@ -4099,6 +4171,13 @@ mod test {
         };
         assert!(swt.init.is_none());
         assert!(swt.tag.is_some());
+
+        let swt = switch("switch{}").unwrap();
+        let SwitchStmt::Expr(swt) = swt else {
+            panic!("Got Type switch where expected ExprSwitch")
+        };
+        assert!(swt.init.is_none());
+        assert!(swt.tag.is_none());
 
         assert!(switch(
             "switch s = a.(string) {
