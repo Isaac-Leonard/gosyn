@@ -1669,8 +1669,12 @@ impl Parser {
 
     fn parse_type_args(&mut self, identifiers: &mut Vec<ast::Ident>) -> Result<ast::Type> {
         let (arguments, pos) = self.type_arguments()?;
+        // TODO, There are probably more cases we need to check here.
         if let Some((_, Token::Literal(LitKind::Ident, _))) = self.current {
             return Err(self.else_error("Found ident after type parameters"));
+        }
+        if let Some((_, Token::Operator(Operator::BarackLeft))) = self.current {
+            return Err(self.else_error("Found bracket after type parameters"));
         }
         let Some(name) = identifiers.pop() else {
             return Err(self.else_error_at(
@@ -1695,9 +1699,7 @@ impl Parser {
     /// If it does parse type arguments then the last item in the identifiers Vec will be removed and used for the name of the instantiated type.
     fn array_or_typeargs(&mut self, identifiers: &mut Vec<ast::Ident>) -> Result<ast::Type> {
         self.try_parse(Self::parse_slice_type)
-            .or_else(|_| {
-                self.try_parse(move |parser: &mut Self| parser.parse_type_args(identifiers))
-            })
+            .or_else(|_| self.try_parse(move |parser| parser.parse_type_args(identifiers)))
             .or_else(|_| self.parse_array_type())
     }
 
@@ -2976,6 +2978,7 @@ mod test {
         type_struct("type S[E ~int | ~complex128, T ~*E] struct {F T}")?;
         type_struct("type S[T ~int | ~string, PT ~int | ~string | ~*T] struct {F T}")?;
         type_struct("type S[T int | *bool, PT *T | float64, PPT *PT | string] struct {F PPT}")?;
+        type_struct("type dodataState struct { data [SFirstUnallocated][]loader }")?;
 
         assert!(type_struct("type s struct{a, b}").is_err());
         assert!(type_struct("type s struct{a int,int}").is_err());
