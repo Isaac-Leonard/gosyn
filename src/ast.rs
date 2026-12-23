@@ -275,7 +275,7 @@ pub struct LiteralValue {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct CompositeLit {
-    pub typ: Type,
+    pub typ: Option<Type>,
     pub val: LiteralValue,
 }
 
@@ -739,7 +739,7 @@ impl Expression {
             Expression::Star(x) => x.pos,
             Expression::Paren(x) => x.pos.0,
             Expression::TypeAssert(x) => x.left.pos(),
-            Expression::CompositeLit(x) => x.typ.pos(),
+            Expression::CompositeLit(x) => x.typ.as_ref().map(|t| t.pos()).unwrap_or(x.val.pos.0),
             Expression::IndexList(x) => x.left.pos(),
             Expression::Operation(x) => x.x.pos(),
             Expression::Type(typ) => typ.pos(),

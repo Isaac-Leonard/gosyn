@@ -1053,7 +1053,7 @@ impl Parser {
         if let Ok(exp) = self.try_parse(|parser| parser.primary_expression_inner(p.clone())) {
             return Ok(exp);
         }
-        let typ = self.type_()?;
+        let typ = self.type_or_none()?;
         let val = self.parse_lit_value()?;
         let lit = ast::CompositeLit { typ, val };
         let x = ast::Expression::CompositeLit(lit);
@@ -3244,7 +3244,15 @@ mod test {
 
         match parse_expression_complete("map[string]int{\"one\": 1}")? {
             Expression::CompositeLit(literal) => {
-                assert!(matches!(literal.typ, Type::Map(_)));
+                assert!(matches!(literal.typ, Some(Type::Map(_))));
+                assert_eq!(literal.val.values.len(), 1);
+            }
+            other => return Err(anyhow::anyhow!("expected composite literal, got {other:?}")),
+        }
+
+        match parse_expression_complete("{\"one\": 1}")? {
+            Expression::CompositeLit(literal) => {
+                assert!(matches!(literal.typ, None));
                 assert_eq!(literal.val.values.len(), 1);
             }
             other => return Err(anyhow::anyhow!("expected composite literal, got {other:?}")),
@@ -3252,8 +3260,32 @@ mod test {
 
         match parse_expression_complete("Point{x: 1, y:-3}")? {
             Expression::CompositeLit(literal) => {
-                assert_ident_type(&literal.typ, "Point");
+                assert_ident_type(&literal.typ.as_ref().unwrap(), "Point");
                 assert_eq!(literal.val.values.len(), 2);
+            }
+            other => return Err(anyhow::anyhow!("expected composite literal, got {other:?}")),
+        }
+
+        match parse_expression_complete("{x: 1, y:-3}")? {
+            Expression::CompositeLit(literal) => {
+                assert!(matches!(literal.typ, None));
+                assert_eq!(literal.val.values.len(), 2);
+            }
+            other => return Err(anyhow::anyhow!("expected composite literal, got {other:?}")),
+        }
+
+        match parse_expression_complete("[]int {1, 2, 3}")? {
+            Expression::CompositeLit(literal) => {
+                assert!(matches!(literal.typ, Some(Type::Slice(_))));
+                assert_eq!(literal.val.values.len(), 3);
+            }
+            other => return Err(anyhow::anyhow!("expected composite literal, got {other:?}")),
+        }
+
+        match parse_expression_complete("{1, 2, 3}")? {
+            Expression::CompositeLit(literal) => {
+                assert!(matches!(literal.typ, None));
+                assert_eq!(literal.val.values.len(), 3);
             }
             other => return Err(anyhow::anyhow!("expected composite literal, got {other:?}")),
         }
