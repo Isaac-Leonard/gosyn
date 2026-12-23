@@ -1670,11 +1670,13 @@ impl Parser {
     fn parse_type_args(&mut self, identifiers: &mut Vec<ast::Ident>) -> Result<ast::Type> {
         let (arguments, pos) = self.type_arguments()?;
         // TODO, There are probably more cases we need to check here.
-        if let Some((_, Token::Literal(LitKind::Ident, _))) = self.current {
-            return Err(self.else_error("Found ident after type parameters"));
-        }
-        if let Some((_, Token::Operator(Operator::BarackLeft))) = self.current {
-            return Err(self.else_error("Found bracket after type parameters"));
+        match self.current {
+            Some((_, Token::Literal(LitKind::Ident, _)))
+            | Some((_, Token::Operator(Operator::BarackLeft)))
+            | Some((_, Token::Keyword(Keyword::Struct | Keyword::Chan | Keyword::Map))) => {
+                return Err(self.else_error("Found type after type parameters"))
+            }
+            _ => (),
         }
         let Some(name) = identifiers.pop() else {
             return Err(self.else_error_at(
