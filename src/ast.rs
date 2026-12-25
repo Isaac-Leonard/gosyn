@@ -305,14 +305,6 @@ pub struct Index {
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct IndexList {
-    pub pos: (usize, usize),
-    pub left: Box<Expression>,
-    pub indices: Vec<Expression>,
-}
-
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Slice {
     pub pos: (usize, usize),
     pub left: Box<Expression>,
@@ -370,7 +362,6 @@ pub struct Operation {
 pub enum Expression {
     Call(Call),
     Index(Index),
-    IndexList(IndexList),
     Slice(Slice),
     Ident(Ident),
     FuncLit(FuncLit),
@@ -740,7 +731,6 @@ impl Expression {
             Expression::Paren(x) => x.pos.0,
             Expression::TypeAssert(x) => x.left.pos(),
             Expression::CompositeLit(x) => x.typ.as_ref().map(|t| t.pos()).unwrap_or(x.val.pos.0),
-            Expression::IndexList(x) => x.left.pos(),
             Expression::Operation(x) => x.x.pos(),
             Expression::Type(typ) => typ.pos(),
         }
@@ -813,7 +803,6 @@ impl Debug for Expression {
         match self {
             Self::Call(arg0) => f.debug_tuple("Call").field(arg0).finish(),
             Self::Index(arg0) => f.debug_tuple("Index").field(arg0).finish(),
-            Self::IndexList(arg0) => f.debug_tuple("IndexList").field(arg0).finish(),
             Self::Slice(arg0) => f.debug_tuple("Slice").field(arg0).finish(),
             Self::Ident(arg0) => f.debug_tuple("Ident").field(arg0).finish(),
             Self::FuncLit(arg0) => f.debug_tuple("FuncLit").field(arg0).finish(),

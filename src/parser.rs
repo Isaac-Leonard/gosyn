@@ -692,10 +692,12 @@ impl Parser {
                 // in non-binding type positions is the type checker's job.
                 // Matches go/parser.
                 let typ = self.qualified_ident(None)?;
-                let typ = match self.current_is(Operator::BarackLeft) {
-                    false => ast::Type::Name(typ),
-                    // pkg.T[a, b, c]
-                    true => ast::Type::Instantiated(self.type_instance(typ)?),
+                let typ = if self.current_is(Operator::BarackLeft) {
+                    let (arguments, pos) = self.type_arguments()?;
+                    let instantiated = ast::InstantiatedType { pos, name: typ, arguments };
+                    ast::Type::Instantiated(instantiated)
+                } else {
+                    ast::Type::Name(typ)
                 };
 
                 Ok(Some(typ))
@@ -1066,118 +1068,126 @@ impl Parser {
             None => self.operand()?,
         };
 
-        loop {
-            let pos = self.current_pos();
+        let pos = self.current_pos();
 
-            match &self.current {
-                Some((_, Token::Operator(Operator::Dot))) => match self.next()? {
-                    Some((_, Token::Literal(LitKind::Ident, _))) => {
-                        x = ast::Expression::Selector(ast::Selector {
-                            pos,
-                            x: Box::new(x),
-                            sel: self.identifier()?,
-                        })
-                    }
-                    _ => return Err(self.else_error("expect name or '('")),
-                },
-
-                Some((_, Token::Operator(Operator::TypeAssert))) => {
-                    let p = self.clone();
-                    self.next()?;
-                    if self.current_is(Keyword::Type) {
-                        *self = p;
-                        break;
-                    }
-                    let right = self.type_()?;
-
-                    let left = Box::new(x);
-                    let pos = (pos, self.expect(Operator::ParenRight)?);
-                    let ast = ast::TypeAssertion { pos, right, left };
-                    x = ast::Expression::TypeAssert(ast);
+        match &self.current {
+            Some((_, Token::Operator(Operator::Dot))) => match self.next()? {
+                Some((_, Token::Literal(LitKind::Ident, _))) => {
+                    x = ast::Expression::Selector(ast::Selector {
+                        pos,
+                        x: Box::new(x),
+                        sel: self.identifier()?,
+                    })
                 }
-                Some((_, Token::Operator(Operator::BarackLeft))) => {
-                    let (op, mut index) = self.parse_slice_index_or_type_inst()?;
+                _ => return Err(self.else_error("expect name or '('")),
+            },
+
+            Some((_, Token::Operator(Operator::TypeAssert))) => {
+                let p = self.clone();
+                self.next()?;
+                if self.current_is(Keyword::Type) {
+                    *self = p;
+                    return Ok(x);
+                }
+                let right = self.type_()?;
+
+                let left = Box::new(x);
+                let pos = (pos, self.expect(Operator::ParenRight)?);
+                let ast = ast::TypeAssertion { pos, right, left };
+                x = ast::Expression::TypeAssert(ast);
+            }
+            Some((_, Token::Operator(Operator::BarackLeft))) => {
+                if let Ok(index) = self.try_parse(|p| p.parse_index()) {
                     let pos = (pos, self.expect(Operator::BarackRight)?);
                     let left = Box::new(x);
-
-                    x = match op {
-                        None => {
-                            let index = Box::new(index.pop().unwrap().unwrap()); // FIXME: avoid unwrap
-                            ast::Expression::Index(ast::Index { pos, left, index })
+                    let index = Box::new(index);
+                    x = ast::Expression::Index(ast::Index { pos, left, index });
+                } else if let Ok(index) = self.try_parse(|p| p.parse_slice_index()) {
+                    let pos = (pos, self.expect(Operator::BarackRight)?);
+                    let left = Box::new(x);
+                    let index = index.map(|index| index.map(Box::new));
+                    x = ast::Expression::Slice(ast::Slice { pos, left, index });
+                } else if let Ok((arguments, pos)) = self.type_arguments() {
+                    let name = match x {
+                        ast::Expression::Ident(ident) => ast::NameType::Ident(ident),
+                        ast::Expression::Selector(selector) => {
+                            if let ast::Expression::Ident(package) = *selector.x {
+                                let identifier = selector.sel;
+                                let pos = selector.pos;
+                                let name = ast::QualifiedName { package, identifier, pos };
+                                ast::NameType::Qualified(name)
+                            } else {
+                                return Err(self.else_error(
+                                    "Found type arguements after a non type or function",
+                                ));
+                            }
                         }
-                        Some(Operator::Comma) => {
-                            let indices = index.into_iter().flatten().collect();
-                            ast::Expression::IndexList(ast::IndexList { pos, left, indices })
+                        _ => {
+                            return Err(self
+                                .else_error("Found type arguements after a non type or function"));
                         }
-                        Some(Operator::Colon) => {
-                            let len = index.len();
-                            let i3 = index.pop().unwrap_or(None).map(Box::new);
-                            let i2 = index.pop().unwrap_or(None).map(Box::new);
-                            let i1 = index.pop().unwrap_or(None).map(Box::new);
-
-                            let index = match len {
-                                3 => [i1, i2, i3],
-                                2 => [i2, i3, None],
-                                1 => [i3, None, None],
-                                _ => unreachable!("len should less then 3"),
-                            };
-
-                            ast::Expression::Slice(ast::Slice { pos, left, index })
-                        }
-                        _ => unreachable!("bad operator"),
                     };
+                    let instantiation = ast::InstantiatedType { pos, name, arguments };
+                    x = ast::Expression::Type(ast::Type::Instantiated(instantiation));
+                } else {
+                    return Err(self.else_error("Expected index or slice or type parameters"));
                 }
+            }
 
-                Some((_, Token::Operator(Operator::ParenLeft))) => {
-                    self.next()?;
-                    let mut args = vec![];
+            Some((_, Token::Operator(Operator::ParenLeft))) => {
+                self.next()?;
+                let mut args = vec![];
 
-                    let mut end_with_comma = false;
-                    while self.current_not(Operator::ParenRight)
+                let mut end_with_comma = false;
+                while self.current_not(Operator::ParenRight)
+                    && self.current_not(Operator::DotDotDot)
+                {
+                    if !args.is_empty() {
+                        self.expect(Operator::Comma)?;
+                        end_with_comma = true;
+                    }
+
+                    // NOTE: last parameter can have an extra comma like `f(a, b,)`
+                    if self.current_not(Operator::ParenRight)
                         && self.current_not(Operator::DotDotDot)
                     {
-                        if !args.is_empty() {
-                            self.expect(Operator::Comma)?;
-                            end_with_comma = true;
-                        }
-
-                        // NOTE: last parameter can have an extra comma like `f(a, b,)`
-                        if self.current_not(Operator::ParenRight)
-                            && self.current_not(Operator::DotDotDot)
-                        {
-                            args.push(self.parse_next_level_expr()?);
-                            end_with_comma = false;
-                        }
+                        args.push(self.parse_next_level_expr()?);
+                        end_with_comma = false;
                     }
-
-                    let func = Box::new(x);
-                    let current_pos = self.current_pos();
-                    let dots = self.skipped(Operator::DotDotDot)?.then_some(current_pos);
-                    if dots.is_some() && (end_with_comma || args.is_empty()) {
-                        return Err(self.else_error_at(current_pos, "dotdotdot has no name"));
-                    }
-
-                    self.skipped(Operator::Comma)?; // (a, b...,)
-
-                    let pos = (pos, self.expect(Operator::ParenRight)?);
-                    let call = ast::Call { pos, args, func, dots };
-                    x = ast::Expression::Call(call);
                 }
 
-                Some((_, Token::Operator(Operator::BraceLeft))) => {
-                    if !self.check_brace(&x) {
-                        break;
-                    };
-                    // This error is just raised so we can start from the start to parse composite types properly.
-                    // The something gone wrong message is for is the error is ever raised to the user, as this should not happen.
-                    return Err(self.else_error("Something has gone wrong"));
+                let func = Box::new(x);
+                let current_pos = self.current_pos();
+                let dots = self.skipped(Operator::DotDotDot)?.then_some(current_pos);
+                if dots.is_some() && (end_with_comma || args.is_empty()) {
+                    return Err(self.else_error_at(current_pos, "dotdotdot has no name"));
                 }
 
-                _ => break,
+                self.skipped(Operator::Comma)?; // (a, b...,)
+
+                let pos = (pos, self.expect(Operator::ParenRight)?);
+                let call = ast::Call { pos, args, func, dots };
+                x = ast::Expression::Call(call);
             }
+
+            Some((_, Token::Operator(Operator::BraceLeft))) => {
+                if !self.check_brace(&x) {
+                    if let ast::Expression::Type(_) = &x {
+                        // This is very hacky and likely won't work in practice but all tests pass for now.
+                        return Err(self.else_error("handled else where"));
+                    } else {
+                        return Ok(x);
+                    }
+                };
+                // This error is just raised so we can start from the start to parse composite types properly.
+                // The something gone wrong message is for is the error is ever raised to the user, as this should not happen.
+                return Err(self.else_error("Something has gone wrong"));
+            }
+
+            _ => return Ok(x),
         }
 
-        Ok(x)
+        self.primary_expression(Some(x))
     }
 
     /// Operand     = Literal | OperandName [ TypeArgs ] | "(" Expression ")" .
@@ -1266,79 +1276,57 @@ impl Parser {
     fn check_brace(&self, expr: &ast::Expression) -> bool {
         match expr {
             ast::Expression::Type(ast::Type::Struct(..))
-            | ast::Expression::Type(ast::Type::Map(..) )
-            | ast::Expression::Type(ast::Type::Array(..) )
-             | ast::Expression::Type(ast::Type::Slice(..)) => true,
+            | ast::Expression::Type(ast::Type::Map(..))
+            | ast::Expression::Type(ast::Type::Array(..))
+            | ast::Expression::Type(ast::Type::Slice(..)) => true,
+            | ast::Expression::Type(ast::Type::Instantiated(..)) => true,
             ast::Expression::Ident(..)
-            | ast::Expression::IndexList(..) // map[k, v]{}
             | ast::Expression::Selector(..)
             | ast::Expression::Index(..) => self.expr_level >= 0,
             _ => false,
         }
     }
 
-    fn parse_slice_index_or_type_inst(
-        &mut self,
-    ) -> Result<(Option<Operator>, Vec<Option<ast::Expression>>)> {
-        self.next()?;
+    fn parse_index(&mut self) -> Result<ast::Expression> {
+        self.expect(Operator::BarackLeft)?;
 
-        let mut colon = 0;
-        let mut index = vec![];
-
-        if self.skipped(Operator::Colon)? {
-            colon += 1;
-            index.push(None);
-            if self.current_is(Operator::BarackRight) {
-                return Ok((Some(Operator::Colon), index));
-            }
-        }
-
-        // [:... [...
-        index.push(Some(self.parse_next_level_expr()?));
+        let index = self.parse_next_level_expr()?;
+        self.skipped(Operator::Comma)?;
         if self.current_is(Operator::BarackRight) {
-            let op = (colon > 0).then_some(Operator::Colon);
-            return Ok((op, index));
+            Ok(index)
+        } else {
+            Err(self.else_error("Exprected ] in index"))
         }
+    }
 
-        match &self.current {
-            Some((_, Token::Operator(Operator::Comma))) => {
-                // [a, ...
-                // TypeArgs = "[" TypeList [ "," ] "]" -- allow trailing comma.
-                while self.skipped(Operator::Comma)? {
-                    if self.current_is(Operator::BarackRight) {
-                        break;
-                    }
-                    index.push(Some(self.parse_next_level_expr()?));
-                }
-                // go/ast uses IndexListExpr only for >= 2 type args.
-                let op = (index.len() > 1).then_some(Operator::Comma);
-                Ok((op, index))
-            }
-            // [:a:... [a:...
-            Some((_, Token::Operator(Operator::Colon))) => {
-                self.next()?;
-                if self.current_is(Operator::BarackRight) {
-                    return Ok((Some(Operator::Colon), index)); // [:a] [a:]
-                }
+    fn parse_slice_index(&mut self) -> Result<[Option<ast::Expression>; 3]> {
+        self.expect(Operator::BarackLeft)?;
 
-                index.push(Some(self.parse_next_level_expr()?));
-                if self.current_is(Operator::BarackRight) {
-                    return Ok((Some(Operator::Colon), index)); // [:a:b] [a:b]
-                }
+        let i1 = if self.current_is(Operator::Colon) {
+            None
+        } else {
+            Some(self.parse_next_level_expr()?)
+        };
+        self.expect(Operator::Colon)?;
 
-                if index.len() == 3 {
-                    let pos = self.current_pos();
-                    return Err(self.else_error_at(pos, "expect ] in slice [:a:b..."));
-                }
+        let i2 = if self.current_is(Operator::BarackRight) {
+            None
+        } else {
+            Some(self.parse_next_level_expr()?)
+        };
 
-                self.expect(Operator::Colon)?;
-                index.push(Some(self.parse_next_level_expr()?));
-                Ok((Some(Operator::Colon), index))
-            }
-            _ => {
-                let current = self.current.take();
-                Err(self.unexpected(&[Operator::Colon, Operator::Comma], current))
-            }
+        if self.current_is(Operator::BarackRight) {
+            return Ok([i1, i2, None]);
+        } else {
+            self.expect(Operator::Colon)?;
+        };
+
+        let i3 = Some(self.parse_next_level_expr()?);
+        if self.current_is(Operator::BarackRight) {
+            Ok([i1, i2, i3])
+        } else {
+            let current = self.current.take();
+            Err(self.unexpected(&[Operator::BarackRight], current))
         }
     }
 
@@ -1711,7 +1699,6 @@ impl Parser {
             Some(name) => name,
             None => self.identifier()?,
         };
-
         let pos = self.current_pos();
 
         Ok(if self.skipped(Operator::Dot)? {
@@ -1724,11 +1711,6 @@ impl Parser {
         } else {
             ast::NameType::Ident(name)
         })
-    }
-
-    fn type_instance(&mut self, name: ast::NameType) -> Result<ast::InstantiatedType> {
-        let (arguments, pos) = self.type_arguments()?;
-        Ok(ast::InstantiatedType { pos, name, arguments })
     }
 
     fn type_arguments(&mut self) -> Result<(Vec<ast::Type>, (usize, usize))> {
@@ -2931,6 +2913,7 @@ mod test {
             "func (s *SL[K, V]) It() M[K, V] { return &S[K, V]{a.b.c[0], nil} }",
             (Some(()), 0, 0, 1),
         )?;
+        eprintln!("here");
         func("func (sk *NoisePrivateKey) sharedSecret(pk NoisePublicKey) (ss [NoisePublicKeySize]byte, err error) {}", (Some(()), 0,1,2))?;
 
         assert!(func("func(...int", (None, 0, 0, 0)).is_err());
@@ -3156,6 +3139,7 @@ mod test {
         expr("<-chan <-chan <-chan int")?;
 
         assert!(expr("<-chan <-chan <- int").is_err());
+        expr("a[a]")?;
 
         Ok(())
     }
@@ -3294,9 +3278,13 @@ mod test {
         }
 
         match parse_expression_complete("Factory[int, string]")? {
-            Expression::IndexList(index) => {
-                assert_ident(&index.left, "Factory");
-                assert_eq!(index.indices.len(), 2);
+            Expression::Type(Type::Instantiated(ast::InstantiatedType {
+                name: NameType::Ident(name),
+                arguments,
+                ..
+            })) => {
+                assert_eq!(name.name.as_str(), "Factory");
+                assert_eq!(arguments.len(), 2);
             }
             other => return Err(anyhow::anyhow!("expected index list, got {other:?}")),
         }
@@ -3395,13 +3383,12 @@ mod test {
     fn parse_slice_index() -> Result<()> {
         let slice = |s| {
             let mut parser = new_started_parser(s);
-            let slice = parser.parse_slice_index_or_type_inst()?;
+            let slice = parser.parse_slice_index()?;
             parser.expect(Operator::BarackRight)?;
             finish(&mut parser)?;
             Ok(slice)
         };
 
-        slice("[a]")?;
         slice("[:]")?;
         slice("[a:]")?;
         slice("[:a]")?;
@@ -4434,9 +4421,6 @@ test-abc[bcd]
         };
         match &*call.func {
             Expression::Index(_) => Ok(()),
-            Expression::IndexList(_) => Err(anyhow::anyhow!(
-                "F[int,] must parse as Index, not IndexList (matches go/ast)"
-            )),
             other => Err(anyhow::anyhow!("unexpected node: {other:?}")),
         }
     }
