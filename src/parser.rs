@@ -1052,8 +1052,9 @@ impl Parser {
     ///     Arguments      = "(" [ ( ExpressionList | Type [ "," ExpressionList ] ) [ "..." ] [ "," ] ] ")" .
     /// ```
     fn primary_expression(&mut self, p: Option<ast::Expression>) -> Result<ast::Expression> {
-        if let Ok(exp) = self.try_parse(|parser| parser.primary_expression_inner(p.clone())) {
-            return Ok(exp);
+        let exp = self.try_parse(|parser| parser.primary_expression_inner(p.clone()));
+        if exp.is_ok() || p.is_some() {
+            return exp;
         }
         let typ = self.type_or_none()?;
         let val = self.parse_lit_value()?;
@@ -1187,7 +1188,7 @@ impl Parser {
             _ => return Ok(x),
         }
 
-        self.primary_expression(Some(x))
+        self.primary_expression_inner(Some(x))
     }
 
     /// Operand     = Literal | OperandName [ TypeArgs ] | "(" Expression ")" .
